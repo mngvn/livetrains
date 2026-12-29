@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { ConnectionCounter, RateLimiter } from './rateLimit.js';
+import { clientKey, ConnectionCounter, RateLimiter } from './rateLimit.js';
 
 const limiters: RateLimiter[] = [];
 const limiter = (limit: number, windowMs = 60_000) => {
@@ -9,6 +9,22 @@ const limiter = (limit: number, windowMs = 60_000) => {
 };
 afterEach(() => {
   for (const made of limiters.splice(0)) made.stop();
+});
+
+describe('clientKey', () => {
+  it('counts IPv4 by address, however it is written', () => {
+    expect(clientKey('203.0.113.7')).toBe('203.0.113.7');
+    expect(clientKey('::ffff:203.0.113.7')).toBe('203.0.113.7');
+  });
+
+  it('counts IPv6 by /64', () => {
+    expect(clientKey('2001:db8:1:2:aaaa::1')).toBe('2001:db8:1:2::/64');
+    expect(clientKey('2001:0db8:0001:0002:ffff:1:2:3')).toBe('2001:db8:1:2::/64');
+    expect(clientKey('2001:db8:1:3::1')).toBe('2001:db8:1:3::/64');
+    expect(clientKey('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(clientKey('::1')).toBe('0:0:0:0::/64');
+    expect(clientKey('fe80::1%eth0')).toBe('fe80:0:0:0::/64');
+  });
 });
 
 describe('RateLimiter', () => {
