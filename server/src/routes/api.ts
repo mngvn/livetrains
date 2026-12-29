@@ -7,7 +7,7 @@ import type { TransitService } from '../service.js';
 import { parseCoordinates } from '../geocode.js';
 import { reachableFrom } from '../reachability.js';
 import { PlaneRelay } from '../planes.js';
-import { ConnectionCounter, RateLimiter } from '../rateLimit.js';
+import { clientKey, ConnectionCounter, RateLimiter } from '../rateLimit.js';
 
 function numberParam(value: unknown, fallback: number): number {
   const n = typeof value === 'string' ? Number(value) : typeof value === 'number' ? value : NaN;
@@ -40,6 +40,14 @@ function queryText(value: unknown): string {
 
 /** Live vehicle streams across every client, whatever each one holds. */
 const MAX_STREAMS_OVERALL = 5_000;
+
+/**
+ * Unread bytes a live stream may have waiting before it is dropped. A client
+ * that has stopped reading would otherwise have every later update of the
+ * whole fleet queued for it in memory. Several frames' worth, so a phone on a
+ * slow connection is not cut off; one that is reconnects by itself.
+ */
+const MAX_STREAM_BACKLOG_BYTES = 4 * 1024 * 1024;
 
 /** Paths that run a full timetable search, and so have a budget of their own. */
 const EXPENSIVE_PATH = /^\/api\/(plan|stops\/[^/]+\/reachable)$/;
@@ -88,6 +96,16 @@ export async function registerApi(app: FastifyInstance, service: TransitService)
     void reply.status(status).send({ error: message });
   });
 
+  // `?a=1&a=2` reaches a handler as an array where every one of them is written
+  // for text. No parameter here means anything given twice, so that is said once,
+  // before a handler can trip over it with a stream slot already taken.
+  app.addHook('onRequest', async (request) => {
+    if (!request.url.startsWith('/api/')) return;
+    for (const [name, value] of Object.entries((request.query ?? {}) as Record<string, unknown>)) {
+      if (Array.isArray(value)) throw new BadRequest(`"${name}" was given more than once`);
+    }
+  });
+
   // --- Budgets ---------------------------------------------------------------
   // Every API request counts against a generous per-client budget; trip plans
   // and reachability maps, which are whole timetable searches, also against a
@@ -102,8 +120,9 @@ export async function registerApi(app: FastifyInstance, service: TransitService)
   app.addHook('onRequest', async (request, reply) => {
     const path = request.url.split('?', 1)[0];
     if (!path.startsWith('/api/') || path === '/api/vehicles/stream') return;
-    const decision = general.take(request.ip);
-    const heavy = EXPENSIVE_PATH.test(path) ? expensive.take(request.ip) : null;
+    const client = clientKey(request.ip);
+    const decision = general.take(client);
+    const heavy = EXPENSIVE_PATH.test(path) ? expensive.take(client) : null;
     const refused = !decision.allowed ? decision : heavy && !heavy.allowed ? heavy : null;
     if (!refused) return;
     void reply.header('retry-after', String(refused.retryAfterSeconds));
@@ -293,7 +312,7 @@ export async function registerApi(app: FastifyInstance, service: TransitService)
     (request: FastifyRequest<{ Querystring: { routeId?: string; bbox?: string } }>, reply: FastifyReply) => {
       // Each stream holds a socket and a listener for as long as it is open,
       // so they are counted per client rather than per request.
-      const release = streams.acquire(request.ip);
+      const release = streams.acquire(clientKey(request.ip));
       if (!release) {
         void reply
           .status(429)
@@ -322,7 +341,9 @@ export async function registerApi(app: FastifyInstance, service: TransitService)
 
       const { routeId, bbox } = request.query;
       const write = (text: string) => {
-        if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.write(text);
+        if (reply.raw.writableEnded || reply.raw.destroyed) return;
+        if (reply.raw.writableLength > MAX_STREAM_BACKLOG_BYTES) reply.raw.destroy();
+        else reply.raw.write(text);
       };
       const push = () => write(vehicleFrame(routeId, bbox));
 

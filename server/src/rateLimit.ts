@@ -12,6 +12,30 @@
  * spoofed addresses cannot grow it without limit.
  */
 
+import { isIPv6 } from 'node:net';
+
+/**
+ * What a client is counted under. An IPv4 address is one client, but anyone
+ * with IPv6 is handed at least a /64 — more addresses than could ever be
+ * counted — so those are counted by their network, not by each address.
+ */
+export function clientKey(ip: string): string {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  if (mapped) return mapped[1];
+  const address = ip.split('%', 1)[0];
+  if (!isIPv6(address)) return ip;
+  const [head, tail] = address.toLowerCase().split('::');
+  const groups = head ? head.split(':') : [];
+  if (tail !== undefined) {
+    const after = tail ? tail.split(':') : [];
+    // A dotted IPv4 ending stands for two groups.
+    const width = after.length + (tail.includes('.') ? 1 : 0);
+    while (groups.length + width < 8) groups.push('0');
+    groups.push(...after);
+  }
+  return `${groups.slice(0, 4).map((group) => parseInt(group, 16).toString(16)).join(':')}::/64`;
+}
+
 export interface RateLimitDecision {
   allowed: boolean;
   /** Requests left in this window, after this one. */
