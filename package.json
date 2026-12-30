@@ -25,9 +25,9 @@
     "dev:browser": "VITE_DATA_MODE=browser npm -w @livetrains/web run dev"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2",
-    "playwright": "^1.63.0",
-    "typescript": "^5.7.3"
+    "concurrently": "^10.0.6",
+    "playwright": "^1.66.1",
+    "typescript": "^7.0.2"
   },
   "overrides": {
     "shell-quote": "^1.11.0"
