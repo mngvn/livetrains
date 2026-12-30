@@ -10,10 +10,13 @@ Starts with **Metro Transit** in the Minneapolis–St Paul metro. Because it is
 built on GTFS and GTFS-Realtime — open standards used by thousands of agencies
 worldwide — adding another city is a config entry rather than a rewrite.
 
+Looking for the planes? They have their own app now:
+[liveplanes](https://github.com/mngvn/liveplanes).
+
 ## Documentation
 
 - [How it works](docs/HOW_IT_WORKS.md) — the whole system, from the feeds to
-  the pixels: timetable loading, RAPTOR routing, realtime, the map, aircraft,
+  the pixels: timetable loading, RAPTOR routing, realtime, the map,
   offline, performance.
 - [Third-party services, data and software](docs/THIRD_PARTY.md) — every
   external service and dataset, what is sent to each, licences and terms.
@@ -55,26 +58,6 @@ worldwide — adding another city is a config entry rather than a rewrite.
   the route and gives the status board's verdict on it (how many vehicles are
   running, how many are late, any alert in force) and the other routes on the
   same street.
-- **Planes overhead, quietly.** Aircraft over and around the Twin Cities,
-  live from community ADS-B receivers: thin yellow silhouettes beneath the
-  buses and trains, turned to their track and carried along it between
-  reports, fainter the higher they fly, so the jets crossing at 35,000 ft
-  recede and the arrivals low over the river are the ones you notice. Parked
-  airliners only appear once you zoom in on the airport, and every plane steps
-  back while the map is about a bus, a stop or a trip. Point at one for its
-  callsign and height; tap it for its own panel: the flight ("Delta 1554"),
-  where it is coming from and going to, "Descending into Minneapolis,
-  3,100 ft", speed, heading, the aircraft and its registration, its trail over
-  the last ten minutes, and a link to its full track. A route is only shown if
-  the plane is actually on it, since flight numbers get reused.
-- **Where is that plane going?** Every plane's panel answers it, as well as
-  anyone on the ground can: "Bound for Atlanta (ATL), 905 mi to go, about
-  2 hr 35 min" from its published route; "Looks like it is landing at Flying
-  Cloud" for a small plane low, descending and lined up with a local airport;
-  or, with nothing else to go on, "Heading west, towards Fargo". The map draws
-  the way ahead as a dashed line — the great circle to its destination, or its
-  heading carried on — and "Show on the map" fits plane and destination in view. Switch planes
-  off in the legend and nothing is fetched.
 - **Select anything and the rest steps back.** A vehicle, a stop, a route or a
   planned trip dims everything that is not about it. A vehicle's trip draws
   itself on from end to end, then shows the road ahead bold and the road
@@ -239,8 +222,8 @@ LIVETRAINS_MOCK=1 npm run dev
 
 This serves a synthetic Twin Cities-shaped feed — two light rail lines that
 share a downtown transfer point, three bus routes crossing them, simulated
-vehicles moving on the timetable, invented delays, and a few simulated aircraft
-coming and going at the airport. Nothing leaves the process. It is also what the test suite runs against, so tests never depend on a
+vehicles moving on the timetable, and invented delays. Nothing leaves the
+process. It is also what the test suite runs against, so tests never depend on a
 live feed or on service running at the moment you look.
 
 To exercise **browser mode** offline, write the same synthetic feed out as real
@@ -366,64 +349,6 @@ One process then serves both the API and the built client on `PORT` (default
 8080). Give it around 512 MB of memory: the parsed Metro Transit feed sits in
 the tens of megabytes, and peak usage during parsing is higher.
 
-### Planes on a static host
-
-Aircraft positions come from [adsb.lol](https://adsb.lol) (with
-[adsb.fi](https://adsb.fi) as a fallback): open, keyless, community-run. Unlike
-Metro Transit, neither sends CORS headers, so a page cannot read them
-directly, and none of the public CORS proxies held up when tested. Something
-has to relay them:
-
-- **Server mode** relays them itself at `/api/planes`, one fetch every few
-  seconds shared by every visitor. Nothing to set up.
-- **A static build** (GitHub Pages) needs a relay named at build time. The
-  relay is one dependency-free file, `relay/planes-worker.js`, which answers
-  only the one question the app asks, strips each answer down to the fields
-  the map reads (about a third the size) and shares it between visitors for
-  five seconds. Asked to (`?stream=1`), it keeps the connection open and
-  sends the sky again every 15 seconds, so an open map costs it one request
-  rather than one every poll. It runs three ways:
-
-  | Where | How | Limits |
-  | --- | --- | --- |
-  | [Deno Deploy](https://deno.com/deploy) | paste `relay/deno.js` into a playground | ~1M requests/month free |
-  | Any Node host, or a computer at home | `node relay/node-server.js` (listens on `$PORT`) | the host's own; none at home |
-  | Cloudflare Workers | `npx wrangler deploy relay/planes-worker.js` | adsb.lol rate-limits Cloudflare's shared servers (429) and adsb.fi blocks them (403), so this one only works if they stop |
-
-  For a free Node host, [Render](https://render.com)'s free web service is
-  one option (untested here; whether the feeds accept its servers is only
-  known once it runs): a Web Service from this repository with Root Directory `relay`,
-  Start Command `node node-server.js` and the Free instance type. It sleeps
-  after 15 quiet minutes and takes about a minute to wake, during which the
-  app uses the next relay in the list.
-
-  **Several relays can be listed** in `PLANES_URL`, separated by spaces. The
-  app keeps to whichever answered last, moves on the moment one fails or runs
-  out of its allowance, and goes back to the first listed every five minutes,
-  so free tiers on different hosts add up.
-
-  The app is frugal with them. Free hosts count requests, so it **listens**
-  rather than polls: one connection per visit, however long, with the relay
-  pushing every 15 seconds (about 2 requests an hour instead of 240, since a
-  relay ends each stream after half an hour and the app opens the next). A
-  hidden tab hangs up; a map left untouched for half an hour lets the
-  connection go and asks once every two minutes instead. A relay deployed
-  before streaming existed simply answers each request once, and is polled
-  as before — every 15 seconds in use, 30 after five idle minutes, two
-  minutes after half an hour — until it is redeployed. Planes keep moving by
-  dead reckoning in between.
-
-  Then, under Settings → Secrets and variables → Actions → Variables, set
-  `PLANES_URL` to the relay address with `/planes/{lat}/{lon}/{radius}` on the
-  end (several separated by spaces), and re-run the Pages workflow. Set
-  `ALLOWED_ORIGINS` on a relay (e.g. `https://mngvn.github.io`) so only your
-  site's pages can use it.
-
-Without a relay the static site simply has no planes — the legend does not
-offer them. Routes and aircraft details come from
-[adsbdb](https://www.adsbdb.com), which does answer browsers, and are only
-looked up for the plane someone taps.
-
 ### Pointing a static build at your own server
 
 A page built in browser mode can be switched to a server at runtime, which is
@@ -435,8 +360,7 @@ localStorage.setItem('livetrains.apiUrl', 'https://your-api.example.com');
 location.reload();
 ```
 
-Remove those keys to go back to browser mode. Aircraft can be pointed at a
-relay the same way, with `livetrains.planesUrl` (empty turns them off).
+Remove those keys to go back to browser mode.
 
 ## Configuration
 
@@ -456,7 +380,6 @@ relay the same way, with `livetrains.planesUrl` (empty turns them off).
 | `PLANNER_WALK_CIRCUITY` | `1.35` | Real walking distance ÷ straight-line distance, used to weigh candidate trips. `1` disables the correction |
 | `PLANNER_MAX_TRANSFERS` | `3` | Transfer ceiling |
 | `NOMINATIM_URL` | unset | Optional address search; local stop and landmark search always works. Kept to Nominatim's usage policy (≤ 1 request/s, cached) |
-| `PLANES_FEEDS` | adsb.lol, then adsb.fi | Aircraft feed URL templates tried in order, comma-separated, with `{lat}`, `{lon}` and `{radius}` (nautical miles). Empty turns planes off |
 | `LOG_LEVEL` | `warn` | Fastify log level |
 
 ### Running on the open internet
@@ -500,7 +423,6 @@ back to the straight line, so the app works unchanged with no router at all.
 | `VITE_API_URL` | same origin | API server to use in server mode |
 | `VITE_AGENCY_ID` | `metro-transit` | Which registered agency to load |
 | `VITE_AGENCY_GTFS_URL` | unset | Serve any GTFS feed without a code change |
-| `VITE_PLANES_URL` | the API server in server mode; none in browser mode | Aircraft relay URL template with `{lat}`, `{lon}`, `{radius}`. Empty turns planes off |
 
 The `VITE_AGENCY_*` variables mirror the server's `AGENCY_*` set. A feed used in
 browser mode must send permissive CORS headers; Metro Transit does, but not
@@ -531,7 +453,6 @@ environment.
 | `GET /api/plan?fromLat&fromLon&toLat&toLon` | Ranked itineraries |
 | `GET /api/network` | Every route's simplified shape, as GeoJSON |
 | `GET /api/alerts` | All active service alerts, and where each stop they name is |
-| `GET /api/planes` | Aircraft over the agency's area, relayed from adsb.lol / adsb.fi (simulated in mock mode) |
 
 `/api/plan` also accepts `departAt` (epoch seconds), `arriveBy=true`, `maxWalk`,
 `maxTransfers` and `walkSpeed`. An explicit `departAt` is honoured exactly,
@@ -566,13 +487,6 @@ upstream change surfaces as a failed job rather than a broken app.
 Schedule and realtime data © the operating agency — Metro Transit by default.
 Check the agency's terms before deploying publicly; most, including Metro
 Transit, publish these feeds openly for exactly this purpose.
-
-Aircraft positions from [adsb.lol](https://adsb.lol), under the
-[ODbL](https://opendatacommons.org/licenses/odbl/), or [adsb.fi](https://adsb.fi):
-both are networks of volunteers' receivers, so coverage is what they hear.
-Aircraft and route details from [adsbdb](https://www.adsbdb.com). Routes are
-what a flight number usually flies and can be wrong; the app hides any that do
-not pass near the plane.
 
 Basemap tiles from [OpenFreeMap](https://openfreemap.org/), map data ©
 [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. If the

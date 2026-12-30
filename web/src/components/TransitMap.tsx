@@ -14,10 +14,6 @@ import type {
 import { approachFeatures, findApproaches, type ApproachStop } from '../lib/approach.ts';
 import { splitLineAt } from '../lib/geometry.ts';
 import type { TrackedVehicle, VehicleTracker } from '../lib/vehicleTracker.ts';
-import type { PlaneTracker, TrackedPlane } from '../lib/planeTracker.ts';
-import { planeHeight, planeLabel, planeShape } from '../lib/planeInfo.ts';
-import { deadReckon } from '../lib/planeTracker.ts';
-import { distanceKm, greatCircle } from '../lib/planeBound.ts';
 import { plateLabel, readableTextColor } from '../lib/format.ts';
 import { groupVehicles as groupOnScreen, type GroupInput, type Grouping } from '../lib/grouping.ts';
 import { lateLabel, lateLevel } from '../lib/lateMarks.ts';
@@ -40,7 +36,6 @@ import {
   APPROACH_FROM_ZOOM,
   alertPulseSpread,
   EMPTY,
-  GROUND_PLANES_FROM_ZOOM,
   GROUP_BELOW_ZOOM,
   JOURNEY_DIMMING,
   ensureLayers,
@@ -53,9 +48,7 @@ import {
   setPaint,
   stopBadgeFilter,
   syncGroundTexture,
-  namePlanes,
   syncOverlayTheme,
-  syncPlaneFocus,
   syncRouteHover,
   vehiclePlateRadius,
   syncSelectionFocus,
@@ -145,14 +138,6 @@ interface Props {
   followVehicleId: string | null;
   /** Everywhere reachable from a stop, as banded grid cells, while shown. */
   isochrone: GeoJSON.FeatureCollection | null;
-  /** Aircraft overhead, moved every frame like the vehicles. */
-  planeTracker: PlaneTracker;
-  selectedPlaneId: string | null;
-  onSelectPlane: (id: string) => void;
-  /** Credit for the aircraft feed in the map's attribution, while planes are shown. */
-  planeAttribution: string | null;
-  /** Where the chosen plane is going, drawn ahead of it. */
-  planeBound: { kind: 'destination' | 'landing' | 'toward'; label: string; lat: number; lon: number } | null;
   /** Alerted stops, while the alerts view is open; see `alertMarkers`. */
   alerts: GeoJSON.FeatureCollection | null;
   /** Where a crash has been reported, whichever view is open; see `crashMarkers`. */
@@ -255,9 +240,6 @@ const TRAIL_REFRESH_MS = 1_000;
 /** How long a selection's outline takes to draw on, end to end. */
 const ROUTE_REVEAL_MS = 700;
 const TRIP_REVEAL_MS = 900;
-
-/** A tap this close to a plane's centre is a tap on the plane, whatever is beside it. */
-const PLANE_TAP_PX = 10;
 
 /** Modes drawn as trains, matching MODE_TO_ICON. */
 const RAIL_MODES = new Set(['rail', 'tram', 'metro', 'funicular', 'cable']);
@@ -383,10 +365,6 @@ const PICKABLE_LAYERS = [
   'alerts-dot',
   'vehicles-hit',
   'vehicle-groups-circle',
-  // Beneath the vehicles, as they are drawn: where a plane passes over a
-  // bus the bus is what a tap means, but anywhere else the plane is its own
-  // thing to tap.
-  'planes-hit',
   'itinerary-stops',
   'major-stops-circle',
   'stops-circle',
@@ -423,11 +401,6 @@ export function TransitMap({
   feedStale,
   followVehicleId,
   isochrone,
-  planeTracker,
-  selectedPlaneId,
-  onSelectPlane,
-  planeAttribution,
-  planeBound,
   alerts,
   crashes,
   markLate,
@@ -483,14 +456,8 @@ export function TransitMap({
   const cameraMoved = useRef(true);
   // Handlers change on every render; hold them in a ref so the map's own
   // listeners can stay attached for the life of the component.
-  const handlers = useRef({ onSelectVehicle, onSelectStop, onSelectPlane, onMapClick, onViewportChange });
-  handlers.current = { onSelectVehicle, onSelectStop, onSelectPlane, onMapClick, onViewportChange };
-  const selectedPlaneRef = useRef(selectedPlaneId);
-  selectedPlaneRef.current = selectedPlaneId;
-  const planeBoundRef = useRef(planeBound);
-  planeBoundRef.current = planeBound;
-  /** The plane under the pointer, named on the map while it is there. */
-  const hoveredPlane = useRef<string | null>(null);
+  const handlers = useRef({ onSelectVehicle, onSelectStop, onMapClick, onViewportChange });
+  handlers.current = { onSelectVehicle, onSelectStop, onMapClick, onViewportChange };
   /**
    * The route under a resting pointer, and what else runs there: named in a
    * tooltip, drawn bold, its vehicles ringed and the rest of the fleet faded.
@@ -502,11 +469,9 @@ export function TransitMap({
   /** Where the pointer is in the window, to place the tooltip beside it. */
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const routesById = useMemo(() => new Map(routes.map((route) => [route.id, route])), [routes]);
-  const transitFocused = Boolean(focus && focus.routeIds.length > 0);
   /** A journey is playing: the sky is cleared until it ends. */
   const playingRef = useRef(focusJourney);
   playingRef.current = focusJourney;
-  const attributionControl = useRef<maplibregl.AttributionControl | null>(null);
   /** The credit's open state, kept across rebuilds of its control; see attribution.ts. */
   const attributionState = useRef<AttributionState>({ open: true, settled: false });
   const quietCredit = useRef<QuietAttribution | null>(null);
@@ -569,11 +534,10 @@ export function TransitMap({
     instance.addControl(new NetworkViewControl(() => agency.bbox), 'bottom-right');
     instance.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     // MapLibre renders attribution as HTML; the agency's name is text.
-    attributionControl.current = new maplibregl.AttributionControl({
-      compact: true,
-      customAttribution: escapeHtml(agency.name),
-    });
-    instance.addControl(attributionControl.current, 'bottom-left');
+    instance.addControl(
+      new maplibregl.AttributionControl({ compact: true, customAttribution: escapeHtml(agency.name) }),
+      'bottom-left',
+    );
     quietCredit.current = quietAttribution(instance, attributionState.current);
     // Shown on arrival, then folded into its (i) after a few seconds or the
     // first touch of the map, whichever comes first. The seconds count from
@@ -737,11 +701,6 @@ export function TransitMap({
           if (group) return group;
         }
       }
-      // Except that a tap right on a plane means the plane. A bus's hit
-      // target is generous, and planes cross busy streets: without this, a
-      // plane over Lake Street could never be tapped at all.
-      const plane = hits.find((hit) => hit.layer.id === 'planes-hit');
-      if (plane && plane !== picked && away(plane) <= PLANE_TAP_PX && away(plane) < away(picked)) return plane;
       return picked;
     };
 
@@ -766,8 +725,6 @@ export function TransitMap({
           .catch(() => undefined);
       } else if (layer === 'vehicles-hit') {
         handlers.current.onSelectVehicle(String(feature.properties?.id ?? ''));
-      } else if (layer === 'planes-hit') {
-        handlers.current.onSelectPlane(String(feature.properties?.id ?? ''));
       } else {
         handlers.current.onSelectStop(String(feature.properties?.id ?? ''));
       }
@@ -806,12 +763,6 @@ export function TransitMap({
       // A crash under the pointer says what the agency said about it.
       const crash = feature?.layer.id === 'crashes-hit' ? String(feature.properties?.header ?? '') : '';
       if (instance.getCanvas().title !== crash) instance.getCanvas().title = crash;
-      // A plane under the pointer says what it is, without a click.
-      const plane = feature?.layer.id === 'planes-hit' ? String(feature.properties?.id ?? '') : null;
-      if (plane !== hoveredPlane.current) {
-        hoveredPlane.current = plane;
-        namePlanes(instance, selectedPlaneRef.current, plane);
-      }
       pointer.current = { x: event.originalEvent.clientX, y: event.originalEvent.clientY };
       hoverRoute(!feature && canHover?.matches !== false ? pickRouteAt(event.point) : null);
       placeRouteTip();
@@ -1018,55 +969,6 @@ export function TransitMap({
     });
   }, [tracker, setData]);
 
-  // --- Aircraft, updated per animation frame ---------------------------------
-  useEffect(() => {
-    let lastTrail = 0;
-    let drawn = false;
-    let aheadDrawn = false;
-    return planeTracker.onFrame((planes: TrackedPlane[]) => {
-      const instance = map.current;
-      if (!ready.current || !instance) return;
-      // A journey playing has the map to itself; planes would only be
-      // invisible things to tap by mistake.
-      if (playingRef.current) planes = [];
-      if (planes.length === 0 && !drawn) return;
-      drawn = planes.length > 0;
-      const zoom = instance.getZoom();
-      const selected = selectedPlaneRef.current;
-      const features: GeoJSON.Feature[] = [];
-      for (const plane of planes) {
-        // A ramp full of parked airliners is a blob at metro scale; they
-        // appear once the airport is close enough to be a place.
-        if (plane.onGround && zoom < GROUND_PLANES_FROM_ZOOM && plane.id !== selected) continue;
-        features.push(planeFeature(plane));
-      }
-      setData('planes', { type: 'FeatureCollection', features });
-
-      // The way ahead, from wherever the chosen plane is drawn this frame.
-      const chosen = selected ? planes.find((p) => p.id === selected) : undefined;
-      const bound = planeBoundRef.current;
-      if (chosen && bound) {
-        setData('plane-ahead', { type: 'FeatureCollection', features: [aheadLine(chosen, bound)] });
-        aheadDrawn = true;
-      } else if (aheadDrawn) {
-        setData('plane-ahead', EMPTY);
-        aheadDrawn = false;
-      }
-
-      const now = performance.now();
-      if (selected && now - lastTrail >= TRAIL_REFRESH_MS) {
-        lastTrail = now;
-        const path = planeTracker.trail(selected);
-        setData(
-          'plane-trail',
-          path.length >= 2
-            ? { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: path }, properties: {} }] }
-            : EMPTY,
-        );
-      }
-    });
-  }, [planeTracker, setData]);
-
   // --- Selection highlight --------------------------------------------------
   useEffect(() => {
     const instance = map.current;
@@ -1192,31 +1094,6 @@ export function TransitMap({
     syncSelectionFocus(instance, focusRefValue.current);
   }, [focusKey, styleEpoch]);
 
-  // --- Where the chosen plane is going: its end of the line -----------------
-  const boundKey = planeBound ? `${planeBound.label}|${planeBound.lat}|${planeBound.lon}` : '';
-  useEffect(() => {
-    if (!ready.current) return;
-    const bound = planeBoundRef.current;
-    setData(
-      'plane-ahead-end',
-      bound
-        ? {
-            type: 'FeatureCollection',
-            features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [bound.lon, bound.lat] }, properties: { label: bound.label } }],
-          }
-        : EMPTY,
-    );
-    if (!bound) setData('plane-ahead', EMPTY);
-  }, [boundKey, styleEpoch, setData]);
-
-  // --- The chosen plane, and planes stepping back for transit ---------------
-  useEffect(() => {
-    const instance = map.current;
-    if (!instance || !ready.current) return;
-    syncPlaneFocus(instance, { transitFocused, selectedId: selectedPlaneId, hoveredId: hoveredPlane.current });
-    setData('plane-trail', EMPTY);
-  }, [transitFocused, selectedPlaneId, styleEpoch, setData]);
-
   // --- Focus on the journey -------------------------------------------------
   // The cleanup is the restore, so a style swap mid-playback (which bumps
   // `styleEpoch`) tears this down and sets it up again against the new layers
@@ -1228,7 +1105,7 @@ export function TransitMap({
     const instance = map.current;
     if (!focusJourney || !instance || !ready.current || !instance.getLayer('network-line')) return;
     return applyJourneyFocus(instance, PALETTES[mapIsDark ? 'dark' : 'light']);
-  }, [focusJourney, styleEpoch, mapIsDark, focusKey, selectedPlaneId]);
+  }, [focusJourney, styleEpoch, mapIsDark, focusKey]);
 
   // --- Basemap --------------------------------------------------------------
   // setStyle drops every custom source and layer; the `styledata` listener
@@ -1437,22 +1314,6 @@ export function TransitMap({
     cameraMoved.current = true;
   }, [groupVehicles, focusKey]);
 
-  // --- Who the aircraft come from -------------------------------------------
-  // The credit is part of the control, so a changed one means a new control.
-  useEffect(() => {
-    const instance = map.current;
-    if (!instance || !attributionControl.current) return;
-    quietCredit.current?.dispose();
-    instance.removeControl(attributionControl.current);
-    attributionControl.current = new maplibregl.AttributionControl({
-      compact: true,
-      customAttribution: planeAttribution ? [escapeHtml(agency.name), planeAttribution] : escapeHtml(agency.name),
-    });
-    instance.addControl(attributionControl.current, 'bottom-left');
-    // The rebuilt control opens itself; this puts it back the way it was.
-    quietCredit.current = quietAttribution(instance, attributionState.current);
-  }, [planeAttribution, agency.name]);
-
   // The tour covering the map holds the credit's seconds on show; closing it
   // starts them again.
   useEffect(() => {
@@ -1639,41 +1500,6 @@ export function TransitMap({
       <RouteTooltip ref={routeTip} hover={routeHover} routes={routesById} alerts={serviceAlerts} tracker={tracker} />
     </>
   );
-}
-
-/**
- * The way ahead of a plane: the great circle to its destination or landing,
- * or, when only its heading is known, its track carried on as far as the
- * city it points at (and no further than an hour's flying).
- */
-function aheadLine(plane: TrackedPlane, bound: NonNullable<Props['planeBound']>): GeoJSON.Feature {
-  const from = { lat: plane.displayLat, lon: plane.displayLon };
-  let coordinates: [number, number][];
-  if (bound.kind === 'toward') {
-    const km = Math.min(distanceKm(from, bound), ((plane.groundSpeed ?? 0) * 1.852) || 1);
-    const end = deadReckon(from.lat, from.lon, plane.displayTrack, 3600, km / 1.852);
-    coordinates = greatCircle(from, end, 24);
-  } else {
-    coordinates = greatCircle(from, bound, 64);
-  }
-  return { type: 'Feature', geometry: { type: 'LineString', coordinates }, properties: {} };
-}
-
-/** One aircraft as the map draws it. */
-function planeFeature(plane: TrackedPlane): GeoJSON.Feature {
-  return {
-    type: 'Feature',
-    geometry: { type: 'Point', coordinates: [plane.displayLon, plane.displayLat] },
-    properties: {
-      id: plane.id,
-      track: plane.displayTrack,
-      shape: planeShape(plane),
-      alt: plane.altitude ?? 0,
-      stale: plane.stale,
-      label: planeLabel(plane),
-      height: planeHeight(plane),
-    },
-  };
 }
 
 function markerFeature(

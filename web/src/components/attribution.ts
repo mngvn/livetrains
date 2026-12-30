@@ -5,8 +5,7 @@ import type * as maplibregl from 'maplibre-gl';
  *
  * MapLibre's compact attribution opens itself whenever the control is created,
  * and folds itself only when the map is dragged — so a pinch-zoom never closed
- * it, and this app, which rebuilds the control whenever the aircraft credit
- * changes, kept popping it open over the map a few seconds after every load.
+ * it.
  *
  * The OpenStreetMap Foundation's attribution guidelines allow the credit to
  * collapse into an (i) after five seconds or on the first interaction with the

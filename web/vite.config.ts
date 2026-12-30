@@ -33,7 +33,7 @@ const resolveTsFromJs = {
  * index.html, allowed by the hash of its exact contents.
  *
  * Network access stays broad on purpose (`https:` for fetches and images):
- * the feeds, tiles, walking router, aircraft relay and API server are all
+ * the feeds, tiles, walking router and API server are all
  * configurable at build time or, for debugging, from the console, and
  * pinning them here would silently break every one of those switches.
  * Plain http is allowed only for a local server, and for any http address
@@ -63,7 +63,7 @@ function contentSecurityPolicy(): Plugin {
           "worker-src 'self' blob:",
           "child-src 'self' blob:",
           `connect-src 'self' https: ${[...httpOrigins].join(' ')}`,
-          // Map tiles, the aerial imagery, aircraft photos; data: for icons in CSS.
+          // Map tiles, the aerial imagery; data: for icons in CSS.
           "img-src 'self' data: blob: https:",
           "style-src 'self'",
           "font-src 'self' data:",

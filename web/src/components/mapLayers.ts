@@ -1,6 +1,6 @@
 import type * as maplibregl from 'maplibre-gl';
 import type { Palette } from '../lib/palette.ts';
-import { MODE_TO_GLYPH, PLANE_ICON, VEHICLE_ICON } from './mapIcons.ts';
+import { MODE_TO_GLYPH, VEHICLE_ICON } from './mapIcons.ts';
 
 /**
  * Everything this app draws on the map, in draw order, and how it changes
@@ -176,8 +176,6 @@ const STOPS_FADE_ZOOM = 0.5;
 /** Vehicles pulling in to stops are linked to them from this zoom in. */
 export const APPROACH_FROM_ZOOM = 15;
 
-/** Aircraft on the ground are only drawn from this zoom, where an airport is a place. */
-export const GROUND_PLANES_FROM_ZOOM = 13;
 
 /** Properties that are absent mean "no", not "error". */
 const flag = (name: string): Expr => ['boolean', ['get', name], false];
@@ -348,7 +346,7 @@ export function ensureLayers(map: maplibregl.Map, p: Palette): boolean {
   for (const id of [
     'network', 'itinerary', 'itinerary-points', 'stops', 'major-stops', 'vehicles', 'vehicle-groups',
     'endpoints', 'journey-trail', 'journey-traveller', 'vehicle-trip', 'vehicle-trip-stops', 'isochrone',
-    'approach-lines', 'approach-rings', 'planes', 'plane-ahead', 'plane-ahead-end', 'crashes',
+    'approach-lines', 'approach-rings', 'crashes',
   ]) {
     if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: EMPTY });
   }
@@ -371,7 +369,7 @@ export function ensureLayers(map: maplibregl.Map, p: Palette): boolean {
     });
   }
   // Line metrics are what let a line be drawn on from one end, or fade.
-  for (const id of ['route-shape', 'vehicle-trip-full', 'vehicle-trail', 'plane-trail']) {
+  for (const id of ['route-shape', 'vehicle-trip-full', 'vehicle-trail']) {
     if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: EMPTY, lineMetrics: true });
   }
 
@@ -710,152 +708,8 @@ export function ensureLayers(map: maplibregl.Map, p: Palette): boolean {
     },
   });
 
-  // --- Aircraft overhead -----------------------------------------------------------
-  // Scenery, not service: thin yellow silhouettes beneath every bus and train,
-  // fainter and a touch smaller the higher they fly, so the jets crossing at
-  // 35,000ft recede and the arrivals low over the river are the ones you
-  // notice. No route colour, and a name only once you are close or have
-  // chosen one.
-  map.addLayer({
-    id: 'plane-trail-line',
-    type: 'line',
-    source: 'plane-trail',
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: {
-      'line-width': ['interpolate', ['linear'], ['zoom'], 9, 1.6, 15, 3],
-      'line-gradient': planeTrailGradient(p.plane),
-    },
-  });
-  // Where the chosen plane is going: a dashed great circle to its
-  // destination, or along its heading when that is all there is to go on.
-  map.addLayer({
-    id: 'plane-ahead-line',
-    type: 'line',
-    source: 'plane-ahead',
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: {
-      'line-color': p.plane,
-      'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1.4, 14, 2.4],
-      'line-dasharray': [2, 2],
-      'line-opacity': 0.85,
-    },
-  });
-  map.addLayer({
-    id: 'plane-ahead-end',
-    type: 'circle',
-    source: 'plane-ahead-end',
-    paint: {
-      'circle-radius': 5,
-      'circle-color': p.stopFill,
-      'circle-stroke-color': p.plane,
-      'circle-stroke-width': 2,
-    },
-  });
-  map.addLayer({
-    id: 'plane-ahead-label',
-    type: 'symbol',
-    source: 'plane-ahead-end',
-    layout: {
-      'text-field': ['get', 'label'],
-      'text-font': FONT_BOLD,
-      'text-size': 11,
-      'text-letter-spacing': 0.06,
-      'text-anchor': 'top',
-      'text-offset': [0, 0.8],
-      'text-allow-overlap': true,
-    },
-    paint: { 'text-color': p.text, 'text-halo-color': p.halo, 'text-halo-width': 1.6 },
-  });
-  map.addLayer({
-    id: 'planes-selected',
-    type: 'circle',
-    source: 'planes',
-    filter: ['==', ['get', 'id'], ''],
-    paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 12, 16, 20],
-      'circle-color': p.plane,
-      'circle-opacity': 0.16,
-      'circle-stroke-color': p.plane,
-      'circle-stroke-width': 1.2,
-      'circle-stroke-opacity': 0.8,
-    },
-  });
-  map.addLayer({
-    id: 'planes-icon',
-    type: 'symbol',
-    source: 'planes',
-    layout: {
-      'icon-image': PLANE_ICON,
-      'icon-rotate': ['get', 'track'],
-      'icon-rotation-alignment': 'map',
-      'icon-size': [
-        'interpolate',
-        ['linear'],
-        ['zoom'],
-        8, ['*', 0.6, PLANE_ALTITUDE_SCALE],
-        12, ['*', 0.78, PLANE_ALTITUDE_SCALE],
-        16, ['*', 1, PLANE_ALTITUDE_SCALE],
-      ] as Expr,
-      'icon-allow-overlap': true,
-      'icon-ignore-placement': true,
-    },
-    paint: {
-      'icon-color': p.plane,
-      'icon-halo-color': p.casing,
-      'icon-halo-width': 1.8,
-      'icon-opacity': planeOpacity(1, null),
-    },
-  });
-  // Callsigns, once you are looking at a neighbourhood rather than a metro,
-  // and only where there is room: they give way to every other label.
-  map.addLayer({
-    id: 'planes-label',
-    type: 'symbol',
-    source: 'planes',
-    minzoom: 12,
-    layout: {
-      'text-field': ['get', 'label'],
-      'text-font': FONT_REGULAR,
-      'text-size': 10,
-      'text-letter-spacing': 0.04,
-      'text-anchor': 'left',
-      'text-offset': [1.2, 0],
-      'text-optional': true,
-    },
-    paint: {
-      'text-color': p.plane,
-      'text-halo-color': p.halo,
-      'text-halo-width': 1.4,
-      'text-opacity': planeOpacity(0.9, null),
-    },
-  });
-  // The chosen or hovered plane: its callsign and height, at any zoom.
-  map.addLayer({
-    id: 'planes-label-focus',
-    type: 'symbol',
-    source: 'planes',
-    filter: ['in', ['get', 'id'], ['literal', []]],
-    layout: {
-      'text-field': ['format', ['get', 'label'], { 'text-font': ['literal', FONT_BOLD] }, '  ', {}, ['get', 'height'], {}],
-      'text-font': FONT_REGULAR,
-      'text-size': 11,
-      'text-letter-spacing': 0.03,
-      'text-anchor': 'left',
-      'text-offset': [1.35, 0],
-      'text-allow-overlap': true,
-      'text-ignore-placement': true,
-    },
-    paint: { 'text-color': p.text, 'text-halo-color': p.halo, 'text-halo-width': 1.6 },
-  });
-  map.addLayer({
-    id: 'planes-hit',
-    type: 'circle',
-    source: 'planes',
-    paint: { 'circle-radius': 14, 'circle-opacity': 0 },
-  });
-
   // --- Service alerts, while the alerts view is open ---------------------------
-  // Over the stops and the aircraft, under the vehicles. A quiet disc per
+  // Over the stops, under the vehicles. A quiet disc per
   // cluster with the worst tone as its ring, and one dot per stop once
   // zoomed in; only what is severe and in force right now gets the slow
   // ripple.
@@ -1359,20 +1213,6 @@ export function syncOverlayTheme(map: maplibregl.Map, p: Palette): void {
   set('crashes-burst', 'icon-halo-color', p.casing);
   set('crashes-label', 'text-color', p.text);
   set('crashes-label', 'text-halo-color', p.halo);
-  set('planes-icon', 'icon-color', p.plane);
-  set('planes-icon', 'icon-halo-color', p.casing);
-  set('planes-label', 'text-color', p.plane);
-  set('planes-label', 'text-halo-color', p.halo);
-  set('planes-label-focus', 'text-color', p.text);
-  set('planes-label-focus', 'text-halo-color', p.halo);
-  set('planes-selected', 'circle-color', p.plane);
-  set('planes-selected', 'circle-stroke-color', p.plane);
-  set('plane-trail-line', 'line-gradient', planeTrailGradient(p.plane));
-  set('plane-ahead-line', 'line-color', p.plane);
-  set('plane-ahead-end', 'circle-color', p.stopFill);
-  set('plane-ahead-end', 'circle-stroke-color', p.plane);
-  set('plane-ahead-label', 'text-color', p.text);
-  set('plane-ahead-label', 'text-halo-color', p.halo);
   for (const layer of ['alerts-cluster', ...ALERT_PULSE_RINGS.map((ring) => ring.id)]) {
     set(layer, 'circle-stroke-color', alertTone(p));
   }
@@ -1450,48 +1290,6 @@ export function syncSelectionFocus(map: maplibregl.Map, focus: MapFocus | null):
   set('major-stop-badges', 'icon-opacity', stopOpacity(1));
 }
 
-/** Higher planes are drawn a little smaller: a cue to distance, and to importance. */
-const PLANE_ALTITUDE_SCALE: Expr = ['interpolate', ['linear'], ['get', 'alt'], 0, 1, 10000, 0.94, 30000, 0.85];
-
-/**
- * How strongly an aircraft is drawn: low ones near full strength, cruising
- * ones faint, an old position fainter still. `dim` scales the lot — knocked
- * back while the map is about a bus, a stop or a trip — and the chosen
- * plane, if there is one, is always drawn in full.
- */
-export function planeOpacity(dim: number, selectedId: string | null): Expr {
-  const byHeight: Expr = ['interpolate', ['linear'], ['get', 'alt'], 0, 1 * dim, 8000, 0.95 * dim, 30000, 0.82 * dim];
-  const base: Expr = ['case', flag('stale'), ['*', 0.4, byHeight], byHeight];
-  return selectedId ? ['case', ['==', ['get', 'id'], selectedId], 1, base] : base;
-}
-
-function planeTrailGradient(color: string): Expr {
-  return ['interpolate', ['linear'], ['line-progress'], 0, rgbaOf(color, 0), 1, rgbaOf(color, 0.75)];
-}
-
-/** A hex colour at an opacity. */
-function rgbaOf(hex: string, alpha: number): string {
-  const value = Number.parseInt(hex.replace('#', '').padEnd(6, '0').slice(0, 6), 16);
-  return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${alpha})`;
-}
-
-/**
- * Points the aircraft layers at what the rider is looking at: the chosen
- * plane drawn in full with its trail and name, the one under the pointer
- * named, and every plane stepped back while the map is about transit.
- */
-export function syncPlaneFocus(
-  map: maplibregl.Map,
-  options: { transitFocused: boolean; selectedId: string | null; hoveredId: string | null },
-): void {
-  const { transitFocused, selectedId, hoveredId } = options;
-  const dim = transitFocused ? 0.45 : selectedId ? 0.7 : 1;
-  if (map.getLayer('planes-icon')) map.setPaintProperty('planes-icon', 'icon-opacity', planeOpacity(dim, selectedId));
-  if (map.getLayer('planes-label')) map.setPaintProperty('planes-label', 'text-opacity', planeOpacity(0.9 * dim, null));
-  if (map.getLayer('planes-selected')) map.setFilter('planes-selected', ['==', ['get', 'id'], selectedId ?? '']);
-  namePlanes(map, selectedId, hoveredId);
-}
-
 /** The filter that draws only the route under the pointer, or nothing. */
 function routeHoverFilter(routeId: string | null): maplibregl.FilterSpecification {
   return ['==', ['get', 'routeId'], routeId ?? ''];
@@ -1502,18 +1300,6 @@ export function syncRouteHover(map: maplibregl.Map, routeId: string | null): voi
   for (const layer of ['network-hover-casing', 'network-hover']) {
     if (map.getLayer(layer)) map.setFilter(layer, routeHoverFilter(routeId));
   }
-}
-
-/**
- * Names the chosen and hovered planes in full, and leaves the rest to the
- * quiet callsign layer. Filters only, so pointing at a plane never disturbs
- * whatever dimming is in force.
- */
-export function namePlanes(map: maplibregl.Map, selectedId: string | null, hoveredId: string | null): void {
-  if (!map.getLayer('planes-label') || !map.getLayer('planes-label-focus')) return;
-  const named = [selectedId, hoveredId].filter((id): id is string => Boolean(id));
-  map.setFilter('planes-label', ['!', ['in', ['get', 'id'], ['literal', named]]]);
-  map.setFilter('planes-label-focus', ['in', ['get', 'id'], ['literal', named]]);
 }
 
 /** Stops fade in as they are first drawn; off the focused routes, they stay faint. */
@@ -1574,16 +1360,6 @@ export const JOURNEY_DIMMING: { layer: string; property: string; value: number }
   { layer: 'crashes-burst', property: 'icon-opacity', value: 0.3 },
   { layer: 'crashes-burst', property: 'text-opacity', value: 0.3 },
   { layer: 'crashes-label', property: 'text-opacity', value: 0 },
-  { layer: 'planes-icon', property: 'icon-opacity', value: 0 },
-  { layer: 'planes-label', property: 'text-opacity', value: 0 },
-  { layer: 'planes-label-focus', property: 'text-opacity', value: 0 },
-  { layer: 'planes-selected', property: 'circle-opacity', value: 0 },
-  { layer: 'planes-selected', property: 'circle-stroke-opacity', value: 0 },
-  { layer: 'plane-trail-line', property: 'line-opacity', value: 0 },
-  { layer: 'plane-ahead-line', property: 'line-opacity', value: 0 },
-  { layer: 'plane-ahead-end', property: 'circle-opacity', value: 0 },
-  { layer: 'plane-ahead-end', property: 'circle-stroke-opacity', value: 0 },
-  { layer: 'plane-ahead-label', property: 'text-opacity', value: 0 },
 ];
 
 const TEXTURE_LAYER = 'ground-texture';

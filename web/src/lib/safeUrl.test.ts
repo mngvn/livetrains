@@ -16,12 +16,6 @@ describe('safeWebUrl', () => {
     expect(safeWebUrl('')).toBeNull();
     expect(safeWebUrl(undefined)).toBeNull();
   });
-
-  it('can upgrade to https, for images loaded without a tap', () => {
-    expect(safeWebUrl('http://example.com/a.jpg', { upgrade: true })).toBe('https://example.com/a.jpg');
-    expect(safeWebUrl('https://example.com/a.jpg', { upgrade: true })).toBe('https://example.com/a.jpg');
-    expect(safeWebUrl('javascript:alert(1)', { upgrade: true })).toBeNull();
-  });
 });
 
 describe('linkHost', () => {
