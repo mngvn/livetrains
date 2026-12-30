@@ -22,12 +22,8 @@ See [HOW_IT_WORKS.md](HOW_IT_WORKS.md) for how the pieces fit together and
 | **OpenFreeMap** (`tiles.openfreemap.org`) | Vector tiles and fonts for the street basemap, labels and 3D buildings | Browser | As the map is viewed | No |
 | **Esri World Imagery** (`server.arcgisonline.com`) | Aerial imagery | Browser | Only with the Satellite basemap | No |
 | **FOSSGIS Valhalla** (`valhalla1.openstreetmap.de`) | Real walking paths for planned trips | Browser | Once per walking leg of a shown plan | No |
-| **adsb.lol** (`api.adsb.lol`), fallback **adsb.fi** (`opendata.adsb.fi`) | Aircraft positions | Server, or the relay (never the browser directly) | Every 10 s per visible tab, cached 4–5 s upstream | No |
-| **adsbdb** (`api.adsbdb.com`) | Aircraft type/registration/photo and scheduled route | Browser | Only for a plane someone taps | No |
-| Aircraft photo hosts (linked by adsbdb) | Thumbnail in the plane panel | Browser | Only for a tapped plane with a photo | No |
 | **Nominatim** (any instance, `NOMINATIM_URL`) | Optional street-address search | Server only | Off unless configured; ≤ 1 request/s | No |
-| **Cloudflare Workers** or **Deno Deploy** | Hosting the aircraft relay for the static site | Browser → relay | Every 10 s per visible tab | Free account |
-| **GitHub** (Pages, Actions, raw.githubusercontent.com) | Hosting the site, CI, and the Deno relay's source import | — | — | — |
+| **GitHub** (Pages, Actions) | Hosting the site and CI | — | — | — |
 
 The app has **no analytics, no tracking, no cookies, no accounts and no ads.**
 Fonts are self-hosted; no font or script is loaded from a CDN.
@@ -111,38 +107,7 @@ Fonts are self-hosted; no font or script is loaded from a CDN.
   Valhalla and set the variable.
 - **If unavailable**: walking legs stay as the planner's straight-line estimate.
 
-### 2.5 adsb.lol and adsb.fi — aircraft positions
-
-- **Endpoints**: `https://api.adsb.lol/v2/point/{lat}/{lon}/{radius}` and
-  `https://opendata.adsb.fi/api/v2/lat/{lat}/lon/{lon}/dist/{radius}`, tried in
-  that order (`server/src/planes.ts`, `relay/planes-worker.js`; override with
-  `PLANES_FEEDS`).
-- **What is sent**: the centre and radius of the agency's area (fixed, not the
-  user's position) and an identifying User-Agent. The browser never contacts
-  these directly; the server or the relay does.
-- **Data and licence**: both are networks of volunteers' ADS-B receivers, so
-  coverage is what they hear. adsb.lol's data is published under the ODbL;
-  adsb.fi publishes an open-data API under its own terms. The map credits
-  whichever answered.
-- **Why a relay**: neither sends CORS headers, so a page cannot read them.
-  Server mode relays at `/api/planes`; the static site needs the included
-  relay (below). Without one, the static site simply has no planes.
-
-### 2.6 adsbdb — aircraft and route details
-
-- **Endpoints**: `https://api.adsbdb.com/v0/aircraft/{icao-hex}` and
-  `https://api.adsbdb.com/v0/callsign/{callsign}` (`web/src/lib/planeLookup.ts`).
-- **What is sent**: the transponder address and callsign of a plane the user
-  tapped. Nothing is looked up unless a plane is tapped.
-- **What comes back**: manufacturer, type, registration, registered owner, a
-  photo thumbnail URL, and the route the flight number is scheduled to fly.
-  Routes are what a flight number *usually* flies, so the app only shows one if
-  the plane is actually near it.
-- **Photos** are loaded from whatever host adsbdb links to, over https, with
-  `referrerPolicy="no-referrer"`.
-- **If unavailable**: the panel shows what the position feed itself says.
-
-### 2.7 Nominatim — optional address search
+### 2.5 Nominatim — optional address search
 
 - Off by default. With `NOMINATIM_URL` set, the **server** (never the browser)
   sends search text that the local stop/landmark index could not satisfy.
@@ -151,21 +116,10 @@ Fonts are self-hosted; no font or script is loaded from a CDN.
   cached for an hour. Results are OpenStreetMap data (ODbL, attribution
   required). Heavy use should go to your own Nominatim instance.
 
-### 2.8 The aircraft relay hosts
-
-- `relay/planes-worker.js` runs as a **Cloudflare Worker** (free tier: 100,000
-  requests/day ≈ 280 hours of someone watching the map) or, because
-  Cloudflare's shared egress is rate-limited by adsb.lol and blocked by
-  adsb.fi, on **Deno Deploy** via `relay/deno.js`, which imports the relay from
-  `raw.githubusercontent.com` (see SECURITY.md on pinning that import).
-- The relay answers one path only, caches five seconds, caps the radius, and
-  can be restricted to the site's origin with `ALLOWED_ORIGINS`.
-
-### 2.9 Links the user may follow
+### 2.6 Links the user may follow
 
 Opened only on a click, in a new tab: the agency's alert pages and operator
-websites (from the feeds; only http/https addresses are linked), the aircraft's
-full track on `globe.adsb.lol`, and the credits for adsb.lol, adsb.fi,
+websites (from the feeds; only http/https addresses are linked), and the credits for
 OpenStreetMap and OpenFreeMap.
 
 ---
@@ -178,8 +132,6 @@ OpenStreetMap and OpenFreeMap.
 | Basemap, labels, buildings | © OpenStreetMap contributors, ODbL, via OpenFreeMap | From the tile source |
 | Aerial imagery | Esri, Maxar, Earthstar Geographics, GIS User Community | Yes, on the satellite view |
 | Walking paths | OpenStreetMap (ODbL) via FOSSGIS Valhalla | Covered by the OSM credit |
-| Aircraft positions | adsb.lol (ODbL) / adsb.fi | "Aircraft adsb.lol (ODbL)" or "Aircraft adsb.fi" |
-| Aircraft and routes | adsbdb.com | In the plane panel |
 | Landmarks | Hand-written list in `server/src/geocode.ts` | — |
 
 ---
@@ -274,8 +226,6 @@ means all rights reserved; add one if others are meant to reuse it.
 | Metro Transit | Feed requests (IP, browser headers) | Browser mode, continuously while open |
 | OpenFreeMap / Esri | Tile requests revealing the area being viewed | While the map is viewed |
 | FOSSGIS Valhalla | Start/end coordinates of walking legs — **including the current position when planning from "My location"** | When a plan is shown |
-| Aircraft relay (Cloudflare/Deno) | The agency area (fixed) | Every 10 s while visible and planes are on |
-| adsbdb, photo host | A tapped aircraft's address and callsign | When a plane is tapped |
 | Nominatim (server mode, if enabled) | Search text, from the server | When local search finds too little |
 
 Location is never put into share links, never stored, and never sent to the

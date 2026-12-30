@@ -59,12 +59,6 @@ import { isochroneGrid, type IsochroneGrid } from './lib/isochrone.ts';
 import { ReachLegend } from './components/ReachLegend.tsx';
 import { explainDelay } from './lib/lateness.ts';
 import { networkHealth } from './lib/networkHealth.ts';
-import { PlaneTracker, type PlaneFeedStatus } from './lib/planeTracker.ts';
-import { planeFeed, planeFeedTemplate } from './lib/planeFeed.ts';
-import { PlanePanel } from './components/PlanePanel.tsx';
-import { routeFits, usePlaneDetails } from './lib/planeLookup.ts';
-import { greatCircle, whereBound } from './lib/planeBound.ts';
-import type { Plane } from '@shared/planes.ts';
 import { TAB_TITLES, TabBar, type Tab } from './components/TabBar.tsx';
 import { SheetGrabber } from './components/SheetGrabber.tsx';
 import { ONE_PANEL_QUERY, PHONE_QUERY, useMediaQuery } from './lib/mediaQuery.ts';
@@ -153,8 +147,6 @@ export function App() {
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
   const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | null>(null);
-  const [selectedPlaneId, setSelectedPlaneId] = useState<string | null>(null);
-  const [selectedPlane, setSelectedPlane] = useState<Plane | null>(null);
 
   const [viewport, setViewport] = useState<[number, number, number, number] | null>(null);
   /** Where the camera has been asked to go, by search or a shared link. */
@@ -191,26 +183,8 @@ export function App() {
    */
   const [groupVehicles, toggleGroupVehicles] = usePersistedFlag('livetrains.group', true);
 
-  /**
-   * Aircraft overhead.
-   *
-   * On by default where there is a feed for them: they are drawn quietly
-   * enough not to compete with the transit, and the legend turns them off for
-   * anyone who would rather not. Off means off — the feed is not even asked.
-   */
-  const [planesOn, togglePlanes] = usePersistedFlag('livetrains.planes', true);
   /** Vehicles running late are marked on the map, unless switched off in the legend. */
   const [markLate, toggleMarkLate] = usePersistedFlag('livetrains.late', true);
-  const planeTracker = useMemo(() => new PlaneTracker(), []);
-  const planeTemplate = useMemo(() => planeFeedTemplate(source.mode), [source]);
-  const [planeStatus, setPlaneStatus] = useState<PlaneFeedStatus>({
-    state: 'off',
-    count: 0,
-    airborne: 0,
-    lastUpdate: null,
-    error: null,
-    source: null,
-  });
 
   /**
    * How the map looks: which background, and whether it is tilted.
@@ -332,7 +306,7 @@ export function App() {
    */
   const [mapPadding, setMapPadding] = useState<MapPadding>({ top: 0, right: 0, bottom: 0, left: 0 });
   const shellReady = engine.state === 'ready' && agency !== null && welcomeDone;
-  const detailOpen = selectedStopId !== null || selectedVehicleId !== null || selectedPlaneId !== null;
+  const detailOpen = selectedStopId !== null || selectedVehicleId !== null;
   useEffect(() => {
     const sheet = sheetRef.current;
     if (!shellReady || !sheet) return;
@@ -478,43 +452,6 @@ export function App() {
       window.clearInterval(timer);
     };
   }, [tracker, stream.connected]);
-
-  // --- Aircraft overhead -----------------------------------------------------
-  useEffect(() => planeTracker.onStatus(setPlaneStatus), [planeTracker]);
-  const agencyBbox = agency?.bbox;
-  const bboxKey = agencyBbox?.join(',');
-  useEffect(() => {
-    if (!planesOn || !planeTemplate || !agencyBbox || engine.state !== 'ready') return;
-    planeTracker.start(planeFeed(planeTemplate, agencyBbox));
-    return () => planeTracker.stop();
-    // The box by value: a new agency object with the same box is the same sky.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [planeTracker, planesOn, planeTemplate, bboxKey, engine.state]);
-
-  // The chosen plane, refreshed as it moves; it closes if planes are turned off.
-  useEffect(() => {
-    if (!selectedPlaneId) {
-      setSelectedPlane(null);
-      return;
-    }
-    if (!planesOn) {
-      setSelectedPlaneId(null);
-      return;
-    }
-    const update = () => setSelectedPlane(planeTracker.get(selectedPlaneId) ?? null);
-    update();
-    const timer = window.setInterval(update, 1_000);
-    return () => window.clearInterval(timer);
-  }, [selectedPlaneId, planeTracker, planesOn]);
-
-  // Where the chosen plane is going: its published route if it is really on
-  // it, else a landing or a heading. Shared by the panel and the map.
-  const planeDetails = usePlaneDetails(selectedPlane);
-  const planeRoute =
-    selectedPlane && planeDetails && planeDetails !== 'loading' && planeDetails.route && routeFits(planeDetails.route, selectedPlane)
-      ? planeDetails.route
-      : null;
-  const planeBound = useMemo(() => (selectedPlane ? whereBound(selectedPlane, planeRoute) : null), [selectedPlane, planeRoute]);
 
   // Keep the selected vehicle's details fresh as new positions arrive.
   useEffect(() => {
@@ -684,7 +621,6 @@ export function App() {
   const closeDetail = useCallback(() => {
     setSelectedStopId(null);
     setSelectedVehicleId(null);
-    setSelectedPlaneId(null);
   }, []);
 
   /**
@@ -778,7 +714,6 @@ export function App() {
   // panel was showing, in place.
   const showStop = useCallback((stopId: string) => {
     setSelectedVehicleId(null);
-    setSelectedPlaneId(null);
     setSelectedStopId(stopId);
   }, []);
 
@@ -805,14 +740,7 @@ export function App() {
 
   const showVehicle = useCallback((vehicleId: string) => {
     setSelectedStopId(null);
-    setSelectedPlaneId(null);
     setSelectedVehicleId(vehicleId);
-  }, []);
-
-  const showPlane = useCallback((planeId: string) => {
-    setSelectedStopId(null);
-    setSelectedVehicleId(null);
-    setSelectedPlaneId(planeId);
   }, []);
 
   const { trip: vehicleTrip, loading: vehicleTripLoading } = useVehicleTrip(source.vehicleTrip, selectedVehicleId);
@@ -1137,9 +1065,7 @@ export function App() {
             ? 'Showing one vehicle'
             : selectedStopId
               ? 'Showing one stop'
-              : selectedPlaneId
-                ? 'Showing one aircraft'
-                : null;
+              : null;
 
   return (
     <div
@@ -1175,21 +1101,6 @@ export function App() {
         feedStale={feedStale}
         followVehicleId={ride?.vehicleId ?? null}
         isochrone={reach?.grid.cells ?? null}
-        planeTracker={planeTracker}
-        selectedPlaneId={selectedPlaneId}
-        onSelectPlane={showPlane}
-        planeAttribution={planesOn ? planeCredit(planeStatus.source) : null}
-        planeBound={
-          planeBound
-            ? {
-                kind: planeBound.kind,
-                // An airport by its code; a city it is only heading towards, by name.
-                label: planeBound.kind === 'toward' ? planeBound.place.name : planeBound.place.code,
-                lat: planeBound.place.lat,
-                lon: planeBound.place.lon,
-              }
-            : null
-        }
         alerts={alertMapMarkers}
         crashes={crashMapMarkers}
         markLate={markLate}
@@ -1266,7 +1177,6 @@ export function App() {
         routes={routes}
         grouped={groupVehicles}
         onToggleGrouped={toggleGroupVehicles}
-        planes={planeTemplate ? { on: planesOn, status: planeStatus, onToggle: togglePlanes } : null}
         late={{ on: markLate, onToggle: toggleMarkLate, ...late }}
         crashes={crashes.length}
       />
@@ -1556,34 +1466,12 @@ export function App() {
 
       {detailOpen && (
         <DetailPanel
-          kind={selectedPlaneId ? 'plane' : selectedVehicleId ? 'vehicle' : 'stop'}
-          selectionKey={selectedPlaneId ?? selectedVehicleId ?? selectedStopId ?? ''}
+          kind={selectedVehicleId ? 'vehicle' : 'stop'}
+          selectionKey={selectedVehicleId ?? selectedStopId ?? ''}
           accent={selectedVehicleId ? selectedVehicle?.color : undefined}
           onClose={closeDetail}
         >
-          {selectedPlaneId ? (
-            selectedPlane ? (
-              <PlanePanel
-                plane={selectedPlane}
-                source={planeStatus.source}
-                home={{ lat: (agency.bbox[1] + agency.bbox[3]) / 2, lon: (agency.bbox[0] + agency.bbox[2]) / 2 }}
-                details={planeDetails}
-                route={planeRoute}
-                bound={planeBound}
-                onShowBound={() => {
-                  if (!planeBound) return;
-                  const arc = greatCircle(selectedPlane, planeBound.place, 32);
-                  const lons = arc.map((p) => p[0]);
-                  const lats = arc.map((p) => p[1]);
-                  setCameraTarget({ bounds: [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)] });
-                }}
-              />
-            ) : (
-              <p className="panel-empty">
-                This aircraft has left the area or stopped reporting its position.
-              </p>
-            )
-          ) : selectedVehicleId ? (
+          {selectedVehicleId ? (
             selectedVehicle ? (
               <VehiclePanel
                 vehicle={selectedVehicle}
@@ -1631,20 +1519,4 @@ export function App() {
       <TabBar variant={onPhone ? 'bar' : 'rail'} tab={tab} onSelect={selectTab} alertCount={activeAlertCount} />
     </div>
   );
-}
-
-/** The credit the aircraft feed is owed on the map. */
-function planeCredit(source: string | null): string | null {
-  switch (source) {
-    case null:
-      return null;
-    case 'demo':
-      return 'Aircraft simulated';
-    case 'adsb.lol':
-      return 'Aircraft <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL)';
-    case 'adsb.fi':
-      return 'Aircraft <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>';
-    default:
-      return `Aircraft ${source.replace(/[<>&"]/g, '')}`;
-  }
 }

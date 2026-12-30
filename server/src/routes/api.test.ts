@@ -16,7 +16,6 @@ async function start(vehicleCount = 1) {
   const service = {
     config: {
       agency: { id: 'test', bbox: [-1, -1, 1, 1] },
-      planeFeeds: [],
       mock: true,
       rateLimitPerMinute: 0,
       planRateLimitPerMinute: 0,

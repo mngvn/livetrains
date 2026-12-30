@@ -5,7 +5,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
  * blank page.
  *
  * Much of what the app draws comes from other people's data — the agency's
- * feeds, an aircraft database — and one unexpected value in a component
+ * feeds, map tiles — and one unexpected value in a component
  * would otherwise unmount the whole tree, map and all, with nothing on
  * screen to say so.
  */

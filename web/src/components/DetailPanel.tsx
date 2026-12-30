@@ -1,9 +1,8 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { readableTextColor } from '../lib/format.ts';
-import { PLANE_PATH } from '../lib/planeInfo.ts';
 
 /**
- * The right-hand panel: one stop, vehicle or aircraft, whatever was last chosen.
+ * The right-hand panel: one stop or one vehicle, whatever was last chosen.
  *
  * Deliberately its own panel, on the other side of the map from the
  * planner, with its own frame and heading — it answers "what is this thing"
@@ -22,7 +21,7 @@ export function DetailPanel({
   onClose,
   children,
 }: {
-  kind: 'stop' | 'vehicle' | 'plane';
+  kind: 'stop' | 'vehicle';
   /** Changes when a different stop or vehicle is chosen. */
   selectionKey: string;
   /** The selected vehicle's route colour, as hex without '#', for the frame. */
@@ -81,16 +80,7 @@ export function DetailPanel({
 const KINDS = {
   stop: { name: 'Stop', label: 'Stop details', icon: <StopIcon /> },
   vehicle: { name: 'Vehicle', label: 'Vehicle details', icon: <VehicleIcon /> },
-  plane: { name: 'Aircraft', label: 'Aircraft details', icon: <PlaneIcon /> },
 };
-
-function PlaneIcon() {
-  return (
-    <svg viewBox="0 0 40 40" width="14" height="14" aria-hidden="true">
-      <path d={PLANE_PATH} fill="currentColor" />
-    </svg>
-  );
-}
 
 function StopIcon() {
   return (

@@ -23,12 +23,11 @@ It is written to be read top to bottom, but each section stands on its own.
 8. [Stops, departures, vehicles and search](#8-stops-departures-vehicles-and-search)
 9. [Two backends, one interface](#9-two-backends-one-interface)
 10. [The front end](#10-the-front-end)
-11. [Aircraft overhead](#11-aircraft-overhead)
-12. [Offline and storage](#12-offline-and-storage)
-13. [Performance and memory](#13-performance-and-memory)
-14. [Security in brief](#14-security-in-brief)
-15. [Testing, CI and deployment](#15-testing-ci-and-deployment)
-16. [Glossary](#16-glossary)
+11. [Offline and storage](#11-offline-and-storage)
+12. [Performance and memory](#12-performance-and-memory)
+13. [Security in brief](#13-security-in-brief)
+14. [Testing, CI and deployment](#14-testing-ci-and-deployment)
+15. [Glossary](#15-glossary)
 
 ---
 
@@ -37,9 +36,8 @@ It is written to be read top to bottom, but each section stands on its own.
 livetrains is a live transit map and door-to-door trip planner, starting with
 Metro Transit in Minneapolis–St Paul. It shows every bus and train moving in
 real time, gives full-day departure boards for any stop, plans trips with live
-delays folded in, explains why a vehicle is late, shades how far you can get
-from a stop in 10/20/30 minutes, and — as a quiet extra — draws the aircraft
-flying over the city.
+delays folded in, explains why a vehicle is late, and shades how far you can
+get from a stop in 10/20/30 minutes.
 
 Three properties shape almost every design decision:
 
@@ -83,7 +81,7 @@ TypeScript and 4,000 of CSS, with around 340 unit tests.
                                                                   │
                                                                   ▼
                                     React app (App.tsx) + MapLibre GL map (TransitMap.tsx)
-                                    VehicleTracker / PlaneTracker animate at 60 fps outside React
+                                    VehicleTracker animates at 60 fps outside React
 ```
 
 The same modules run in both places. Vite's config contains a small plugin
@@ -125,13 +123,11 @@ livetrains/
 │   ├── reachability.ts     "Everywhere within N minutes" from a stop
 │   ├── network.ts          The whole route network as simplified GeoJSON
 │   ├── geocode.ts          Stop/landmark search, coordinates, optional Nominatim
-│   ├── planes.ts           Aircraft relay for server mode (adsb.lol → adsb.fi)
 │   ├── summaries.ts, tiers.ts, geo.ts, log.ts
 │   ├── shared/             Types and logic imported by the browser too
 │   │   ├── api.ts          The wire contract (type-only)
-│   │   ├── lines.ts        Rail / branded line / bus tiers
-│   │   └── planes.ts       Aircraft type, feed readers, dead reckoning
-│   ├── mock/               Synthetic Twin Cities feed, vehicle simulator, simulated aircraft, fixtures writer
+│   │   └── lines.ts        Rail / branded line / bus tiers
+│   ├── mock/               Synthetic Twin Cities feed, vehicle simulator, fixtures writer
 │   └── verifyFeed.ts       Loads the real feed and plans a trip (weekly CI job)
 ├── web/
 │   ├── index.html          Shell + the pre-paint theme script
@@ -142,9 +138,8 @@ livetrains/
 │       ├── App.tsx         All app state and wiring
 │       ├── engine/         The in-browser backend: worker.ts, client.ts, protocol.ts, gtfsSource.ts
 │       ├── components/     TransitMap, mapLayers, mapStyle, basemaps, mapIcons, panels, search, …
-│       └── lib/            vehicleTracker, planeTracker, walkRouter, journey, ride, lateness,
+│       └── lib/            vehicleTracker, walkRouter, journey, ride, lateness,
 │                           networkHealth, reliability, savedTrips, leaveReminder, shareLink, …
-├── relay/                  planes-worker.js (the relay), node-server.js (any Node host), deno.js (Deno Deploy)
 ├── .github/workflows/      pages.yml (build + deploy), verify-feed.yml (weekly real-feed check)
 └── docs/                   This document, THIRD_PARTY.md, SECURITY.md
 ```
@@ -195,8 +190,6 @@ job checks that it is still true.
 | Street map vector tiles, glyphs | OpenFreeMap (OpenStreetMap data) | The app's own blue-grey basemap, labels, 3D building footprints |
 | Aerial imagery | Esri World Imagery | The satellite basemap |
 | Walking paths | FOSSGIS's public Valhalla (OpenStreetMap data) | Real street routes for the walking legs of shown itineraries |
-| Aircraft positions | adsb.lol, falling back to adsb.fi (community ADS-B receivers) | Planes over the map |
-| Aircraft and flight-route details | adsbdb.com | Type, registration, owner, photo, scheduled origin/destination of a tapped plane |
 | Address search (optional, server mode only) | Any Nominatim server (`NOMINATIM_URL`) | Free-text addresses beyond the built-in stop/landmark index |
 
 Full details, terms and privacy implications: [THIRD_PARTY.md](THIRD_PARTY.md).
@@ -546,7 +539,7 @@ fallback so deep links work.
 | `GET /api/vehicles/stream` | Server-Sent Events: a `vehicles` frame on every poll, keep-alive every 25 s |
 | `GET /api/search`, `/api/geocode`, `/api/reverse-geocode` | Transit search, place search, naming a dropped pin |
 | `GET /api/plan` | Ranked itineraries (`departAt`, `arriveBy`, `maxWalk`, `maxTransfers`, `walkSpeed`) |
-| `GET /api/alerts`, `/api/planes` | All alerts, with the position of each stop they name and which of them report a crash, and where; aircraft over the area (relayed, cached 4 s) |
+| `GET /api/alerts` | All alerts, with the position of each stop they name and which of them report a crash, and where |
 
 The vehicle stream uses SSE rather than WebSockets: the traffic is
 one-directional and periodic, and SSE survives proxies and reconnects with no
@@ -579,7 +572,7 @@ the loading animation smooth meanwhile.
 
 React 19 renders the chrome around the map; the map's contents are
 **never** rendered through React. Anything that moves every frame — vehicles,
-aircraft, the journey traveller — is pushed straight into MapLibre GeoJSON
+the journey traveller — is pushed straight into MapLibre GeoJSON
 sources from small classes that run their own `requestAnimationFrame` loops.
 Routing 60 state updates a second through the component tree would cost far
 more than the animation.
@@ -598,8 +591,7 @@ more than the animation.
 - **Layers, bottom to top:** isochrone, network casing/line/highlight, route
   shape, the selected vehicle's trip (drawn on end to end, then split into
   faded behind / bold ahead), its 20-minute trail, the itinerary, stops (two
-  classes, from zoom 15 only) and labels, approach links, endpoints, aircraft (trail, way ahead,
-  icon, label), vehicle groups (and their late count), vehicles (dot, glyph,
+  classes, from zoom 15 only) and labels, approach links, endpoints, vehicle groups (and their late count), vehicles (dot, glyph,
   label, late mark, hit area), reported crashes, and the journey traveller.
 - **Selection dims everything else**: choosing a vehicle, stop, route or plan
   sets a focus; `syncSelectionFocus` rewrites paint properties so unrelated
@@ -623,8 +615,7 @@ more than the animation.
   (and with it the OpenStreetMap credit) has arrived and the first-run tour is
   out of the way, or at the first touch of the map, as the OpenStreetMap
   Foundation's attribution guidelines allow; after that only the rider's taps
-  open or close it, even when the control is rebuilt for a new aircraft
-  credit. On a wide screen it sits just beside the planner rather than under
+  open or close it. On a wide screen it sits just beside the planner rather than under
   it, so the (i) is always in view and one tap away.
 - **Route hover** (`lib/routeHover.ts`, `components/RouteTooltip.tsx`): with a
   mouse (not on touch screens, where a tap's synthetic move would leave it
@@ -760,75 +751,7 @@ reports, which also feeds the delay history used by "why is it late?".
 
 ---
 
-## 11. Aircraft overhead
-
-**Why a relay.** adsb.lol and adsb.fi publish what volunteers' ADS-B receivers
-hear, keyless, in the same readsb "v2" JSON — but send no CORS headers, so a
-page cannot read them. In server mode the API relays them (`planes.ts`: one
-fetch shared by every client, cached 4 s, concurrent requests share the one in
-flight, the feed that last answered is tried first, and a minute-old answer is
-served during an upstream blip). On a static host, a one-file relay
-(`relay/planes-worker.js`) runs on Deno Deploy or any Node host. It
-answers exactly one path, `/planes/{lat}/{lon}/{radius}`, caps the radius at
-100 nm, rounds the centre to two decimals so a city's visitors share a cached
-answer for five seconds, and can be restricted to the site's own origin.
-
-**Listening, not polling.** A free host's allowance is counted in requests,
-and a map polling every 15 s spends 240 an hour. So the relay, asked with
-`?stream=1`, answers with Server-Sent Events: the sky at once, then again on
-every 15-second beat of the clock, for as long as the page listens. Every
-stream sends on the same beat and concurrent requests share the one in
-flight, so any number of listeners cost the feed one request a beat. A
-stream ends itself after 30 minutes (which bounds what a silently dead
-connection can cost, and gives a page on a fallback relay its turn to go
-home); the page opens the next. When the feeds are down the stream says so
-(`event: problem`) and stays open.
-
-The page (`lib/planeFeed.ts`) reads the stream with `fetch` rather than
-`EventSource`, to see status codes, time out a silent connection (50 s), and
-keep reconnection on the tracker's schedule. It only asks addresses shaped
-like this relay's to stream; a relay from before streaming ignores the
-parameter and answers once, which is taken as a poll, remembered, and polled
-from then on. The tracker (`lib/planeTracker.ts`) listens while the tab is
-visible and has been touched in the last half hour, hangs up when hidden,
-and otherwise polls: 15 s in use, 30 s after five idle minutes, 2 min after
-half an hour. A stream cut short inside one poll interval is paced like a
-poll, so a host that will not hold connections open costs what polling it
-would and never more.
-
-**The area** (`shared/planes.ts → planeArea`) is the circle covering the
-agency's bounding box plus 15 nm, so a plane is already on the map as it
-crosses into view. Ground vehicles and obstacles (ADS-B category C) and
-positions older than a minute are discarded on read.
-
-**Motion** (`lib/planeTracker.ts`): buses are interpolated with a feed's worth
-of lag; at jet speeds that would be a mile behind. Aircraft report ground
-speed and track, so they are **dead-reckoned**: drawn where the last report
-says they are *now*, carried forward along their track for up to 25 s. When a
-new report lands, the gap between guess and truth is blended away over 2 s, so
-a turning plane bends round instead of teleporting. Failed requests back off
-from 20 s to 2 min. The device's clock skew is corrected using the feed's own
-`now`.
-
-**Drawing**: thin yellow silhouettes (jet, light aircraft or helicopter, from
-the emitter category or type code) beneath the transit, fainter the higher
-they fly; parked aircraft only appear zoomed in on the airport; planes step
-back whenever the map is about a bus, stop or trip, and disappear during
-journey playback.
-
-**The plane panel** looks the tapped aircraft up on adsbdb (airframe by ICAO
-hex; scheduled route by airline callsign), names the flight the way a person
-would ("Delta 1554", "Descending into Minneapolis, 3,100 ft"), and only shows
-a route if the plane is plausibly on it (within 60 km of an end, or not far off
-the great circle between them) because flight numbers get reused.
-**Where it is going** (`lib/planeBound.ts`) is, in order of certainty: its
-published destination; a guess that it is landing (low, descending, pointed at
-one of eight local airports); or the city that lies along its heading. The
-map draws the way ahead as a dashed great circle.
-
----
-
-## 12. Offline and storage
+## 11. Offline and storage
 
 **Service worker** (`web/public/sw.js`, production builds only):
 
@@ -855,13 +778,13 @@ faded and dated until live positions replace it.
 | IndexedDB `livetrains` | `observations` | Reliability history for saved trips |
 | IndexedDB `livetrains` | `kv` → `lastVehicles` | Last-known vehicle positions |
 | localStorage | `livetrains.savedTrips` | Saved trips |
-| localStorage | `livetrains.theme`, `.basemap`, `.three`, `.group`, `.planes`, `.late`, `.panelHidden`, `.onboarded` | Preferences |
+| localStorage | `livetrains.theme`, `.basemap`, `.three`, `.group`, `.late`, `.panelHidden`, `.onboarded` | Preferences |
 | localStorage | `livetrains.boardFilter.<stopId>` | Per-stop departure-board filters |
-| localStorage | `livetrains.dataMode`, `.apiUrl`, `.planesUrl` | Developer overrides (set from the console) |
+| localStorage | `livetrains.dataMode`, `.apiUrl` | Developer overrides (set from the console) |
 
 ---
 
-## 13. Performance and memory
+## 12. Performance and memory
 
 | Technique | Where | Why |
 | --- | --- | --- |
@@ -878,8 +801,8 @@ faded and dated until live positions replace it.
 | Memoised active services/trips per date (bounded) | `store.ts`, `patterns.ts` | Consecutive queries reuse the same days |
 | Network geometry simplified and held | `network.ts` | Hundreds of thousands of points → a few thousand |
 | Shared SSE frame | `routes/api.ts` | One serialisation per update, not per viewer |
-| Animation outside React; groups recomputed at 2–8 Hz | trackers, `TransitMap.tsx` | 60 fps without re-rendering the tree |
-| Bounded caches (walks, aircraft lookups, Nominatim, rate-limit windows, tile cache) | various | Long sessions do not grow without limit |
+| Animation outside React; groups recomputed at 2–8 Hz | `vehicleTracker.ts`, `TransitMap.tsx` | 60 fps without re-rendering the tree |
+| Bounded caches (walks, Nominatim, rate-limit windows, tile cache) | various | Long sessions do not grow without limit |
 | MapLibre and React in their own chunks | `vite.config.ts` | Cached across app deploys |
 
 Give a server deployment about 512 MB: the parsed Metro Transit feed sits in
@@ -887,7 +810,7 @@ the tens of megabytes and peak usage during parsing is higher.
 
 ---
 
-## 14. Security in brief
+## 13. Security in brief
 
 The app holds no accounts, cookies or personal data, and its API is
 read-only. The risks are availability (one client exhausting a
@@ -899,15 +822,15 @@ findings of the latest review are in [SECURITY.md](SECURITY.md).
 
 ---
 
-## 15. Testing, CI and deployment
+## 14. Testing, CI and deployment
 
 **Tests** (Vitest, ~340 across both packages) run entirely against a
 **synthetic feed** (`server/src/mock/`): two light-rail lines sharing a
 downtown transfer point, three bus routes crossing them, service past
 midnight, two operators, stations with pathways, a vehicle simulator that
 places a vehicle on every trip that should be running and interpolates it
-along the timetable with stable pseudo-random delays, invented alerts (one of
-them a crash), and a few simulated aircraft on fixed loops. Tests never depend on the network or on
+along the timetable with stable pseudo-random delays, and invented alerts (one
+of them a crash). Tests never depend on the network or on
 service running at the moment you look. `npm run fixtures` writes the same
 feed out as a real `gtfs.zip` and `.pb` files to exercise browser mode
 end to end offline.
@@ -917,20 +840,18 @@ end to end offline.
 - `pages.yml` — on pushes to `main`: install, typecheck, test, build the client
   in browser mode, publish to GitHub Pages.
 - `verify-feed.yml` — weekly: checks the real Metro Transit feeds still answer
-  with CORS, that at least one aircraft feed answers and adsbdb still sends
-  CORS, then loads the real feed and plans Minneapolis → St Paul, requiring
+  with CORS, then loads the real feed and plans Minneapolis → St Paul, requiring
   every realtime feed to produce data. An upstream change becomes a failed job
   rather than a broken app.
 - Dependabot opens grouped dependency updates.
 
 **Deploying**: GitHub Pages (static, browser mode, no secrets), or any Node
-host (`npm run build && SERVE_STATIC=1 npm start`). The aircraft relay deploys
-separately to Cloudflare Workers or Deno Deploy. Configuration is documented
+host (`npm run build && SERVE_STATIC=1 npm start`). Configuration is documented
 in the [README](../README.md#configuration).
 
 ---
 
-## 16. Glossary
+## 15. Glossary
 
 | Term | Meaning |
 | --- | --- |
@@ -943,6 +864,4 @@ in the [README](../README.md#configuration).
 | **Circuity** | Real walking distance ÷ straight-line distance (1.35 here) |
 | **Isochrone** | The area reachable within a time budget |
 | **SSE** | Server-Sent Events: a one-way HTTP stream of messages from server to browser |
-| **ADS-B** | Automatic Dependent Surveillance–Broadcast: positions aircraft transmit, received by volunteers |
-| **Dead reckoning** | Estimating current position from the last known position, speed and track |
 | **CSP** | Content-Security-Policy: a browser-enforced allow-list of where scripts and other resources may come from |
